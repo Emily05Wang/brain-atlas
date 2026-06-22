@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Human Brain Atlas</title>
+    <style>
+        :root {
+            --bg-color: #0d0f12;
+            --sidebar-bg: #14181c;
+            --text-main: #f0f3f6;
+            --text-muted: #8b949e;
+            --accent-blue: #58a6ff;
+            --border-color: #21262d;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            overflow: hidden;
+            display: flex;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* 3D Viewer Area */
+        #canvas-container {
+            width: 70%;
+            height: 100%;
+            position: relative;
+            cursor: grab;
+        }
+
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+
+        /* Information Sidebar */
+        #sidebar {
+            width: 30%;
+            height: 100%;
+            background-color: var(--sidebar-bg);
+            border-left: 1px solid var(--border-color);
+            padding: 40px 30px;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        .section-title {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+            margin-top: 24px;
+        }
+
+        .section-title:first-of-type {
+            margin-top: 0;
+        }
+
+        #region-name {
+            font-size: 1.8rem;
+            font-weight: 400;
+            color: var(--text-main);
+            margin-bottom: 20px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 15px;
+        }
+
+        .data-content {
+            font-size: 0.95rem;
+            line-height: 1.6;
+            color: var(--text-main);
+        }
+
+        .placeholder-text {
+            color: var(--text-muted);
+            font-style: italic;
+            margin-top: auto;
+            margin-bottom: auto;
+            text-align: center;
+        }
+
+        /* Loading/Instructions Overlay */
+        #overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+            background: rgba(13, 15, 18, 0.75);
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+        }
+
+        #overlay h1 {
+            font-size: 1.1rem;
+            font-weight: 500;
+            margin-bottom: 5px;
+        }
+
+        #overlay p {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="canvas-container">
+        <div id="overlay">
+            <h1>NeuroAtlas 3D</h1>
+            <p>Hover to highlight. Click to inspect structures.</p>
+        </div>
+    </div>
+
+    <div id="sidebar">
+        <div id="dynamic-content">
+            <p class="placeholder-text">Select a brain region to view anatomical details, functional connectivity, and psychiatric relevance.</p>
+        </div>
+    </div>
+
+    <script>
+        // --- DATA STRUCTURE ---
+        const brainData = {
+            prefrontal_cortex: {
+                name: "Prefrontal Cortex (PFC)",
+                functions: "Executive function, decision-making, cognitive flexibility, moderating social behavior, and orchestrating thoughts in accordance with internal goals.",
+                connections: "Extensively interconnected with the limbic system (amygdala, hippocampus), MD thalamus, and sensory association cortices.",
+                psychiatric: "Dysregulation is heavily implicated in Major Depressive Disorder (loss of top-down emotional control), Schizophrenia (hypofrontality), and ADHD."
+            },
+            hippocampus: {
+                name: "Hippocampus",
+                functions: "Consolidation of information from short-term memory to long-term memory, and spatial navigation.",
+                connections: "Forms a principal component of the Papez circuit; links to the entorhinal cortex, amygdala, and fornix.",
+                psychiatric: "Atrophy is prominently observed in Alzheimer's disease and chronic Major Depressive Disorder, frequently linked to prolonged glucocorticoid neurotoxicity from chronic stress."
+            },
+            amygdala: {
+                name: "Amygdala",
+                functions: "Primary role in the processing of memory, decision-making, and emotional responses—particularly fear, anxiety, and aggression.",
+                connections: "Highly connected with the hypothalamus, brainstem, hippocampus, and medial prefrontal cortex.",
+                psychiatric: "Hyperactivity is central to Generalized Anxiety Disorder, PTSD, and panic disorders; structural variations are also linked to borderline personality traits."
+            }
+        };
+
+        // --- THREE.JS SETUP ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0d0f12);
+
+        // Camera
+        const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+        camera.position.set(0, 5, 12);
+
+        // Renderer
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        container.appendChild(renderer.domElement);
+
+        // Controls
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.maxPolarAngle = Math.PI / 2 + 0.1; // Don't go too far below "ground"
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404040, 1.5);
+        scene.add(ambientLight);
+
+        const directionalLight1 = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight1.position.set(5, 10, 7);
+        scene.add(directionalLight1);
+
+        const directionalLight2 = new THREE.DirectionalLight(0x58a6ff, 0.3); // Subtle blue rim light
+        directionalLight2.position.set(-5, -5, -5);
+        scene.add(directionalLight2);
+
+        // --- ANATOMICAL OBJECTS GENERATION ---
+        // Creating placeholder meshes representing brain regions
+        const regionsGroup = new THREE.Group();
+        scene.add(regionsGroup);
+
+        const brainObjects = [];
+
+        function createRegion(id, geometry, color, position) {
+            // Standard state material
+            const material = new THREE.MeshStandardMaterial({
+                color: color,
+                roughness: 0.4,
+                metalness: 0.1,
+                emissive: new THREE.Color(color),
+                emissiveIntensity: 0.1
+            });
+            
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.copy(position);
+            mesh.userData = { id: id, baseColor: color };
+            
+            regionsGroup.add(mesh);
+            brainObjects.push(mesh);
+        }
+
+        // 1. Prefrontal Cortex (Represented by a broad box at the anterior/front)
+        createRegion(
+            'prefrontal_cortex', 
+            new THREE.BoxGeometry(2.5, 1.5, 1.2), 
+            0x3a86ff, 
+            new THREE.Vector3(0, 1, 2.5)
+        );
+
+        // 2. Hippocampus (Represented by an elongated sphere/capsule shape in the medial temporal area)
+        createRegion(
+            'hippocampus', 
+            new THREE.SphereGeometry(0.6, 32, 16), 
+            0x06d6a0, 
+            new THREE.Vector3(-1, -0.5, 0)
+        );
+        // Duplicate for bilateral symmetry (sharing the same ID for interaction data)
+        createRegion(
+            'hippocampus', 
+            new THREE.SphereGeometry(0.6, 32, 16), 
+            0x06d6a0, 
+            new THREE.Vector3(1, -0.5, 0)
+        );
+
+        // 3. Amygdala (Represented by smaller spheres anterior to the hippocampus)
+        createRegion(
+            'amygdala', 
+            new THREE.SphereGeometry(0.4, 32, 16), 
+            0xff006e, 
+            new THREE.Vector3(-1.2, -0.7, 1.2)
+        );
+        createRegion(
+            'amygdala', 
+            new THREE.SphereGeometry(0.4, 32, 16), 
+            0xff006e, 
+            new THREE.Vector3(1.2, -0.7, 1.2)
+        );
+
+
+        // --- INTERACTION LOGIC (RAYCASTING) ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let hoveredObject = null;
+
+        function onMouseMove(event) {
+            // Calculate mouse position in normalized device coordinates (-1 to +1)
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        }
+
+        function onClick(event) {
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(brainObjects);
+
+            if (intersects.length > 0) {
+                const clickedObj = intersects[0].object;
+                updateSidebar(clickedObj.userData.id);
+            }
+        }
+
+        function updateSidebar(regionId) {
+            const data = brainData[regionId];
+            if (!data) return;
+
+            const sidebarContent = document.getElementById('dynamic-content');
+            sidebarContent.innerHTML = `
+                <h2 id="region-name">${data.name}</h2>
+                
+                <div class="section-title">Primary Functions</div>
+                <div class="data-content">${data.functions}</div>
+                
+                <div class="section-title">Major Connections</div>
+                <div class="data-content">${data.connections}</div>
+                
+                <div class="section-title">Psychiatric Relevance</div>
+                <div class="data-content">${data.psychiatric}</div>
+            `;
+        }
+
+        window.addEventListener('mousemove', onMouseMove, false);
+        window.addEventListener('click', onClick, false);
+
+        // Adjust layout seamlessly on window resizing
+        window.addEventListener('resize', onWindowResize, false);
+
+        function onWindowResize() {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        // --- ANIMATION LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Update camera controls
+            controls.update();
+
+            // Handle Hovers/Glow effects via Raycasting
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(brainObjects);
+
+            if (intersects.length > 0) {
+                const intersectedObj = intersects[0].object;
+
+                if (hoveredObject !== intersectedObj) {
+                    // Reset old hovered object glow
+                    if (hoveredObject) {
+                        hoveredObject.material.emissiveIntensity = 0.1;
+                    }
+                    // Apply intense glow to all matching bilateral components of this region
+                    hoveredObject = intersectedObj;
+                    brainObjects.forEach(obj => {
+                        if (obj.userData.id === hoveredObject.userData.id) {
+                            obj.material.emissiveIntensity = 0.8;
+                        }
+                    });
+                }
+            } else {
+                // Clear highlights when mouse moves off objects
+                if (hoveredObject) {
+                    brainObjects.forEach(obj => {
+                        obj.material.emissiveIntensity = 0.1;
+                    });
+                    hoveredObject = null;
+                }
+            }
+
+            // Optional: Soft global rotation for dynamic visualization if no dragging is happening
+            if (!controls.state == -1) {
+                regionsGroup.rotation.y += 0.002;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
